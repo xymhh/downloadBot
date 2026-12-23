@@ -1,0 +1,45 @@
+<!doctype html><html lang=zh><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>downloadBot 媒体存档机器人</title>
+<link rel="icon" type="image/png" href="/logo.png">
+<style>body{font-family:system-ui;background:#0c0e12;color:#eef1f6;margin:0;padding:20px}
+.card{max-width:520px;margin:auto;background:#14181f;border:1px solid #232a35;border-radius:14px;padding:20px}
+h1{font-size:20px;margin:0 0 16px}label{display:block;font-size:13px;color:#8b95a5;margin:14px 0 6px}
+input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #232a35;background:#1a1f28;color:#eef1f6;font-size:16px}
+input[type=checkbox]{width:auto}
+button{width:100%;padding:13px;margin-top:16px;border:0;border-radius:10px;background:#e8b34b;color:#111;font-size:16px;font-weight:600}
+button.ghost{background:#1a1f28;color:#eef1f6;border:1px solid #232a35}
+.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #232a35;font-size:14px}
+.ok{color:#3ecf8e}.bad{color:#f26d6d}.muted{color:#8b95a5;font-size:13px}
+#msg{margin-top:12px;font-size:14px;white-space:pre-wrap}</style></head><body>
+<div class=card><h1 style="display:flex;align-items:center;gap:10px"><img src="/logo.png" alt="downloadBot logo" width="36" height="36" style="border-radius:9px">downloadBot 媒体存档机器人</h1><div id=app>加载中…</div><div id=msg></div></div>
+<script>
+const app=document.getElementById('app'),msg=document.getElementById('msg');
+async function api(p,d){const r=await fetch(p,{method:d?'POST':'GET',headers:{'Content-Type':'application/json'},body:d?JSON.stringify(d):undefined});return r.json()}
+function esc(s){return String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function load(){const s=await api('/api/state');
+ if(s.need_setup){app.innerHTML=`<p class=muted>首次访问，先设管理密码</p><label>管理密码</label><input id=pw type=password><button onclick=setup()>设置并进入</button>`;return}
+ if(!s.logged){app.innerHTML=`<label>管理密码</label><input id=pw type=password><button onclick=login()>登录</button>`;return}
+ const st=s.status;
+ app.innerHTML=`
+ <div class=row><span>机器人</span><span class="${st.bot?'ok':'bad'}">${esc(st.bot||(st.token_set?'连接失败':'未配置'))}</span></div>
+ <div class=row><span>频道</span><span class="${st.channel?'ok':'bad'}">${esc(st.channel||(st.channel_id?'读取失败':'未配置'))}</span></div>
+ <div class=row><span>Owner</span><span class="${st.owner_bound?'ok':'bad'}">${st.owner_bound?'已绑定':'未绑定，给机器人发 /start'}</span></div>
+ <div class=row><span>发送上限</span><span class="${st.local_running?'ok':''}">${esc(st.limit)}</span></div>
+ ${st.error?`<p class=bad>${esc(st.error)}</p>`:''}
+ <label>BOT_TOKEN（${st.token_set?'已设置，留空不改':'未设置'}）</label><input id=token type=password placeholder="123456:ABC...">
+ <label>CHANNEL_ID</label><input id=channel value="${esc(st.channel_id)}" placeholder="-1001234567890">
+ <label>API_ID（${st.api_id_set?'已设置，留空不改':'未设置'}，my.telegram.org 申请）</label><input id=api_id inputmode=numeric placeholder="12345678">
+ <label>API_HASH（${st.api_hash_set?'已设置，留空不改':'未设置'}）</label><input id=api_hash type=password placeholder="0123456789abcdef...">
+ <label><input id=clear_api type=checkbox> 清除 API_ID/API_HASH（切回官方 API 50MB）</label>
+ <p class=muted>填了 API_ID/API_HASH 保存后走本地 Bot API，视频上限 2GB；不填走官方 API，上限 50MB。</p>
+ <button onclick=save()>保存</button>
+ <button class=ghost onclick=test()>发测试消息到频道</button>
+ <button class=ghost onclick=logout()>退出登录</button>`}
+async function setup(){const r=await api('/api/setup',{password:pw.value});msg.textContent=r.message||'';load()}
+async function login(){const r=await api('/api/login',{password:pw.value});msg.textContent=r.message||'';load()}
+async function logout(){await api('/api/logout',{});load()}
+async function save(){msg.textContent='保存中…';const r=await api('/api/save',{token:token.value,channel_id:channel.value,api_id:api_id.value,api_hash:api_hash.value,clear_api:clear_api.checked});msg.textContent=r.message||'';load()}
+async function test(){msg.textContent='发送中…';const r=await api('/api/test',{});msg.textContent=r.message||''}
+load();
+</script></body></html>

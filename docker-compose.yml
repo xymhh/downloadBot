@@ -1,0 +1,25 @@
+services:
+  dlbot:
+    build: .
+    image: dlbot:latest
+    container_name: dlbot
+    restart: unless-stopped
+    working_dir: /app
+    command: python3 bot.py
+    env_file: ./.env
+    ports:
+      - "18099:18099"
+    volumes:
+      - ./bot.py:/app/bot.py
+      - ./index.html:/app/index.html
+      - ./logo.png:/app/logo.png:ro
+      - ./.env:/app/.env
+      - ./admin_password.hash:/app/admin_password.hash
+      - ./tgapi-data:/var/lib/telegram-bot-api
+      - /mnt/media/downloads/dlbot:/downloads
+    networks:
+      - 1panel-network
+
+networks:
+  1panel-network:
+    external: true

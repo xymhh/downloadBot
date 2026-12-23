@@ -1,0 +1,5 @@
+.env
+admin_password.hash
+tgapi-data/
+__pycache__/
+*.bak*
