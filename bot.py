@@ -200,6 +200,46 @@ def download_to_file(url):
         raise
     return path, total
 
+YT_RE = re.compile(r"https?://[^\s]*(?:youtube\.com|youtu\.be)[^\s]*", re.I)
+
+def download_youtube(text):
+    """yt-dlp 下载 YouTube（最高1080p mp4），返回 (标题, 路径, 大小)。"""
+    m = YT_RE.search(text)
+    if not m: return None, None, None
+    url = m.group(0).rstrip("，。)")
+    limit = max_bytes()
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    stem = f"{int(time.time())}-{secrets.token_hex(4)}"
+    out = os.path.join(DOWNLOAD_DIR, stem + ".%(ext)s")
+    cmd = ["yt-dlp", "--no-playlist", "--no-warnings", "--js-runtimes", "node",
+           "-f", "bv*[ext=mp4][height<=1080][protocol=https]+ba[ext=m4a][protocol=https]/bv*[height<=1080][protocol=https]+ba[protocol=https]/b[height<=1080][protocol=https]/b",
+           "--merge-output-format", "mp4",
+           "--max-filesize", str(limit),
+           "--socket-timeout", "30", "--retries", "3",
+           "--print", "%(title)s", "--print", "after_move:%(filepath)s",
+           "-o", out, url]
+    log("yt-dlp", url)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("YouTube 下载超时（1小时）")
+    lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+    path = lines[-1] if lines else ""
+    if r.returncode != 0 or not path or not os.path.exists(path):
+        # 清理残片
+        for f in os.listdir(DOWNLOAD_DIR):
+            if f.startswith(stem):
+                try: os.remove(os.path.join(DOWNLOAD_DIR, f))
+                except Exception: pass
+        err = [ln for ln in (r.stderr or "").splitlines() if "ERROR" in ln] or (r.stderr or r.stdout or "").strip().splitlines()
+        raise RuntimeError("YouTube 下载失败：" + (err[-1][:300] if err else f"exit {r.returncode}"))
+    title = lines[0] if len(lines) > 1 else "YouTube视频"
+    size = os.path.getsize(path)
+    if size > limit:
+        os.remove(path)
+        raise RuntimeError(f"视频 {size//1024//1024}MB 超过上限 {limit//1024//1024}MB")
+    return title, path, size
+
 def send_video(chat_id, path, caption):
     if local_running():
         # 本地 Bot API --local 模式直接传文件路径，上限 2GB
@@ -230,21 +270,39 @@ def handle(msg):
         if text.strip().startswith("/start"):
             with LOCK:
                 CFG["OWNER_ID"] = uid; save_env()
-            send_text(chat_id, f"已绑定你为 owner（{uid}）。把抖音链接发给我，我存到频道。")
+            send_text(chat_id, f"已绑定你为 owner（{uid}）。把抖音或 YouTube 链接发给我，我存到频道。")
         return
     if uid != CFG["OWNER_ID"]: return
     if text.strip().startswith("/start"):
-        send_text(chat_id, "把抖音链接发给我，我解析无水印存到频道。"); return
-    if "douyin.com" not in text:
-        send_text(chat_id, "发抖音链接给我就行。"); return
+        send_text(chat_id, "把抖音或 YouTube 链接发给我，我下载存到频道。"); return
+    is_yt = bool(YT_RE.search(text))
+    if "douyin.com" not in text and not is_yt:
+        send_text(chat_id, "发抖音或 YouTube 链接给我就行。"); return
     if not CFG["CHANNEL_ID"]:
         send_text(chat_id, "还没填 CHANNEL_ID，去 WebUI 设置页填。"); return
+    # YouTube 下载可能很久，放线程里不堵轮询
+    if is_yt:
+        threading.Thread(target=handle_youtube, args=(chat_id, text), daemon=True).start()
+        return
     path = None
     try:
         send_text(chat_id, "解析中…")
         title, play = resolve_douyin(text)
         path, size = download_to_file(play)
         link = re.search(r"https?://[^\s]*douyin\.com[^\s]*", text).group(0)
+        send_video(CFG["CHANNEL_ID"], path, f"{title}\n{link}")
+        os.remove(path); path = None
+        send_text(chat_id, f"已存频道：{title}（{size//1024//1024}MB）")
+    except Exception as e:
+        extra = f"\n文件保留在 {path}" if path and os.path.exists(path) else ""
+        send_text(chat_id, f"失败：{e}{extra}")
+
+def handle_youtube(chat_id, text):
+    path = None
+    try:
+        send_text(chat_id, "YouTube 下载中…（最高1080p，大视频要等一会）")
+        title, path, size = download_youtube(text)
+        link = YT_RE.search(text).group(0).rstrip("，。)")
         send_video(CFG["CHANNEL_ID"], path, f"{title}\n{link}")
         os.remove(path); path = None
         send_text(chat_id, f"已存频道：{title}（{size//1024//1024}MB）")
